@@ -242,6 +242,7 @@ as $$
 declare
   v_relevant biz_days;
   v_business_date date;
+  v_src daily_ledger;
 begin
   if not exists (select 1 from profiles where id = auth.uid() and status = 'active' and username = 'admin') then
     raise exception '只有 Wei 的帳號可以修改入幣' using errcode = '42501';
@@ -253,8 +254,22 @@ begin
   select * into v_relevant from relevant_biz_day_for_today();
   v_business_date := coalesce(v_relevant.business_date, today_key());
 
-  insert into daily_ledger (ledger_id, business_date, biz_id, coin_in_override, updated_by, updated_at)
-  values (new_id('ldg'), v_business_date, v_relevant.biz_id, p_value, auth.uid(), now())
+  -- 這個場次還沒有自己的帳目列時，畫面顯示的是前一場（同營業日）的帳；
+  -- 新建的列要把那些數字整份複製過來，不能只存入幣，否則其他項目會變 0。
+  select * into v_src from daily_ledger_row_for_today() limit 1;
+
+  insert into daily_ledger (
+    ledger_id, business_date, biz_id, turnover, transport, given_to_owner, taken_by_owner,
+    given_to_owner_items, taken_by_owner_items, returned_to_house, manual_432, manual_441,
+    manual_expense, manual_expense_items, coin_in_override, updated_by, updated_at
+  ) values (
+    new_id('ldg'), v_business_date, v_relevant.biz_id,
+    coalesce(v_src.turnover, 0), coalesce(v_src.transport, 0), coalesce(v_src.given_to_owner, 0), coalesce(v_src.taken_by_owner, 0),
+    coalesce(v_src.given_to_owner_items, '[]'::jsonb), coalesce(v_src.taken_by_owner_items, '[]'::jsonb),
+    coalesce(v_src.returned_to_house, 0), coalesce(v_src.manual_432, 0), coalesce(v_src.manual_441, 0),
+    coalesce(v_src.manual_expense, 0), coalesce(v_src.manual_expense_items, '[]'::jsonb),
+    p_value, auth.uid(), coalesce(v_src.updated_at, now())
+  )
   on conflict (business_date, (coalesce(biz_id, '')))
   do update set coin_in_override = excluded.coin_in_override;
 
