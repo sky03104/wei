@@ -219,7 +219,7 @@ as $$
       + coalesce(((select val from ledger_json) ->> 'returnedToHouse')::numeric, 0)
     )::numeric, 2),
     'previousLedgerTotal', case when exists (select 1 from prev_biz) then round((
-      (select in_amt from prev_rec_total) - (select out_amt from prev_rec_total)
+      coalesce(((select val from prev_ledger_json) ->> 'coinInOverride')::numeric, (select in_amt from prev_rec_total)) - (select out_amt from prev_rec_total)
       - coalesce(((select val from prev_ledger_json) ->> 'manual432')::numeric, 0)
       - coalesce(((select val from prev_ledger_json) ->> 'manual441')::numeric, 0)
       - coalesce(((select val from prev_ledger_json) ->> 'manualExpense')::numeric, 0)
