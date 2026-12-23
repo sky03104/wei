@@ -2439,7 +2439,7 @@ begin
     coalesce(v_src.given_to_owner_items, '[]'::jsonb), coalesce(v_src.taken_by_owner_items, '[]'::jsonb),
     coalesce(v_src.returned_to_house, 0), coalesce(v_src.manual_432, 0), coalesce(v_src.manual_441, 0),
     coalesce(v_src.manual_expense, 0), coalesce(v_src.manual_expense_items, '[]'::jsonb),
-    p_value, auth.uid(), coalesce(v_src.updated_at, now())
+    p_value, auth.uid(), now()
   )
   on conflict (business_date, (coalesce(biz_id, '')))
   do update set coin_in_override = excluded.coin_in_override;
