@@ -190,7 +190,7 @@ const BACKEND = (window.APP_CONFIG && window.APP_CONFIG.BACKEND) || 'gas';
 
 /** 前端版本號，登入頁顯示用，方便確認手機上是不是最新版。
  *  跟 sw.js 的 CACHE_VERSION 手動保持一致——每次改前端兩個都要加。 */
-const APP_VERSION = 'v70';
+const APP_VERSION = 'v71';
 
 // ── 狀態 ────────────────────────────────────────────────
 
@@ -1572,6 +1572,7 @@ async function supabaseApi(action, payload) {
       p_manual441: p.manual441 || 0, p_given_to_owner_items: p.givenToOwnerItems || [], p_taken_by_owner_items: p.takenByOwnerItems || [],
       p_returned_to_house: 0
     }],
+    setCoinInOverride: () => ['set_coin_in_override', { p_value: p.value === null || p.value === undefined ? null : p.value }],
     voidRecord: () => ['void_record', { p_record_id: p.recordId }],
     saveQuickAmount: () => ['save_quick_amount', {
       p_qa_id: p.qaId || null, p_machine_id: p.machineId || '', p_type: p.type, p_amount: p.amount, p_label: p.label || '', p_sort_order: p.sortOrder || 0
@@ -2141,7 +2142,7 @@ function ledgerRows(data) {
   const expenseRows = (l.manualExpenseItems || []).map((it) => [it.name, -it.amount]);
   return [
     ['週轉金', l.turnover],
-    ['入幣', data.diceTotal.in],
+    ['入幣', l.coinInOverride === null || l.coinInOverride === undefined ? data.diceTotal.in : l.coinInOverride],
     ['出幣', -data.diceTotal.out],
     ['電子總結', data.electronicTotal.chipNet],
     { section: '收入（+）' },
@@ -2154,6 +2155,39 @@ function ledgerRows(data) {
     { section: '開銷', total: -l.manualExpense },
     ...expenseRows
   ];
+}
+
+function canEditCoinIn() { return !!(state.user && state.user.username === 'admin' && state.user.role === 'admin'); }
+
+/** 入幣手動修正（只有 Wei 帳號）：系統算出的入幣可以自己改，清空就回到系統算的數字。 */
+function editCoinIn(data) {
+  const l = data.ledger;
+  const has = l.coinInOverride !== null && l.coinInOverride !== undefined;
+  const input = h('input', { type: 'number', inputmode: 'decimal', min: '0', value: has ? l.coinInOverride : data.diceTotal.in });
+  openDialog('修改今日入幣', [
+    h('p', { class: 'small muted', style: 'margin-bottom:12px' },
+      '系統算出的入幣是 ' + money(data.diceTotal.in) + '。改成別的數字後，總結餘會用修改後的入幣重算；只改今天這個營業日，隔天回到系統算的數字。'),
+    dialogField('入幣', input)
+  ], [
+    h('button', { class: 'btn', onclick: closeDialog }, '取消'),
+    has ? h('button', {
+      class: 'btn',
+      onclick: (e) => run(async () => {
+        await api('setCoinInOverride', { value: null });
+        closeDialog();
+        await loadHome();
+      }, { success: '已恢復系統算的入幣', button: e.currentTarget, busyText: '處理中…' })
+    }, '恢復系統值') : null,
+    h('button', {
+      class: 'btn btn-primary',
+      onclick: (e) => run(async () => {
+        if (input.value === '' || !(Number(input.value) >= 0)) throw new Error('請輸入入幣金額');
+        await api('setCoinInOverride', { value: Number(input.value) });
+        closeDialog();
+        await loadHome();
+      }, { success: '入幣已修改', button: e.currentTarget, busyText: '儲存中…' })
+    }, '儲存')
+  ]);
 }
 
 function ledgerCard(data) {
@@ -2171,6 +2205,10 @@ function ledgerCard(data) {
     h('button', { class: 'btn btn-sm', style: 'white-space:nowrap; flex:0 0 auto', onclick: () => goReport('', 'dice') }, '📊 骰台查詢'),
     canRecord()
       ? h('button', { class: 'btn btn-sm btn-prize', style: 'white-space:nowrap; flex:0 0 auto', onclick: () => editDailyLedger(data) }, '✎ 設定今日數字')
+      : null,
+    // 只有 Wei 的帳號（username = admin）看得到；資料庫端也會擋，不是只藏按鈕。
+    canEditCoinIn()
+      ? h('button', { class: 'btn btn-sm', style: 'white-space:nowrap; flex:0 0 auto', onclick: () => editCoinIn(data) }, '✎ 修改入幣')
       : null
   ]);
 

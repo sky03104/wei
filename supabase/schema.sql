@@ -213,7 +213,8 @@ create table if not exists daily_ledger (
   given_to_owner_items   jsonb not null default '[]'::jsonb, -- [{name, amount}, ...]
   taken_by_owner_items   jsonb not null default '[]'::jsonb,
   manual_expense         numeric not null default 0,  -- 開銷總額（＝manual_expense_items 加總；舊資料只有這欄）
-  manual_expense_items   jsonb not null default '[]'::jsonb -- [{name, amount}, ...] 開銷明細，名稱可自訂
+  manual_expense_items   jsonb not null default '[]'::jsonb, -- [{name, amount}, ...] 開銷明細，名稱可自訂
+  coin_in_override       numeric -- 入幣手動修正值（null＝用系統算的）；只有 admin 帳號能改，見 set_coin_in_override()
 );
 
 create index if not exists daily_ledger_business_date_idx on daily_ledger (business_date);

@@ -375,6 +375,7 @@ as $$
     'manual441', coalesce(p_row.manual_441, 0),
     'manualExpense', coalesce(p_row.manual_expense, 0),
     'manualExpenseItems', ledger_items_or_legacy(p_row.manual_expense_items, p_row.manual_expense, '開銷'),
+    'coinInOverride', p_row.coin_in_override,
     'updatedAt', coalesce(p_row.updated_at::text, '')
   );
 $$;
@@ -565,7 +566,7 @@ as $$
     'month441Count', (select count441 from month_prize_stats),
     'ledger', (select val from ledger_json),
     'ledgerTotal', round((
-      (select in_amt from dice_total) - (select out_amt from dice_total)
+      coalesce(((select val from ledger_json) ->> 'coinInOverride')::numeric, (select in_amt from dice_total)) - (select out_amt from dice_total)
       - coalesce(((select val from ledger_json) ->> 'manual432')::numeric, 0)
       - coalesce(((select val from ledger_json) ->> 'manual441')::numeric, 0)
       - coalesce(((select val from ledger_json) ->> 'manualExpense')::numeric, 0)
@@ -2397,5 +2398,37 @@ begin
   where id = p_user_id;
 
   return jsonb_build_object('userId', p_user_id);
+end;
+$$;
+
+
+-- 2026-12-23：入幣手動修正。系統算出的入幣（例如 409,000）可以由「Wei」帳號
+-- （username = 'admin'）自己改成別的數字（例如 400,000），總結餘跟著用修正後的值。
+-- 每個營業日 session 各存一個；傳 null 就清掉、回到系統算的數字。
+-- 權限在資料庫端擋：只有 username = 'admin' 且帳號啟用中才能改。
+create or replace function set_coin_in_override(p_value numeric)
+returns jsonb
+language plpgsql
+as $$
+declare
+  v_relevant biz_days;
+  v_business_date date;
+begin
+  if not exists (select 1 from profiles where id = auth.uid() and status = 'active' and username = 'admin') then
+    raise exception '只有 Wei 的帳號可以修改入幣' using errcode = '42501';
+  end if;
+  if p_value is not null and (p_value < 0 or p_value > 100000000) then
+    raise exception '入幣金額不正確';
+  end if;
+
+  select * into v_relevant from relevant_biz_day_for_today();
+  v_business_date := coalesce(v_relevant.business_date, today_key());
+
+  insert into daily_ledger (ledger_id, business_date, biz_id, coin_in_override, updated_by, updated_at)
+  values (new_id('ldg'), v_business_date, v_relevant.biz_id, p_value, auth.uid(), now())
+  on conflict (business_date, (coalesce(biz_id, '')))
+  do update set coin_in_override = excluded.coin_in_override;
+
+  return public_daily_ledger((select l from daily_ledger_row_for_today() l limit 1));
 end;
 $$;
