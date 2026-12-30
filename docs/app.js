@@ -190,7 +190,7 @@ const BACKEND = (window.APP_CONFIG && window.APP_CONFIG.BACKEND) || 'gas';
 
 /** 前端版本號，登入頁顯示用，方便確認手機上是不是最新版。
  *  跟 sw.js 的 CACHE_VERSION 手動保持一致——每次改前端兩個都要加。 */
-const APP_VERSION = 'v71';
+const APP_VERSION = 'v72';
 
 // ── 狀態 ────────────────────────────────────────────────
 
@@ -2021,7 +2021,14 @@ function viewHome() {
     ]);
     const machines = data.machines.filter((m) => m.category === 'electronic');
     list = machines.length
-      ? h('div', { class: 'machine-list' }, machines.map(machineCard))
+      ? h('div', {}, [
+        h('div', { class: 'machine-list' }, machines.map(machineCard)),
+        h('button', {
+          class: 'btn btn-block',
+          style: 'margin-top:12px',
+          onclick: (e) => exportElectronicBalanceImage(e, machines)
+        }, '📷 匯出今日結餘（圖片）')
+      ])
       : emptyState(isAdmin()
         ? '還沒有電子機台。到「⚙ 系統管理 → 機台」新增一台。'
         : '目前沒有開放給你的電子機台。', 'card');
@@ -2097,6 +2104,100 @@ function slidingTabs(container, key) {
     window.fxMoveSlider(slider, active, prev !== undefined && prev !== idx ? buttons[prev] : null);
   });
   return container;
+}
+
+/**
+ * 電子分頁底下的「匯出今日結餘」：每台電子機台今日盈虧（開分－洗分）一列，
+ * 正的綠色、負的紅色，最底下是今日盈虧合計。畫成圖片後走跟匯出截圖一樣的
+ * 分享面板（手機擋下就跳視窗讓使用者再按一次，再不行就逐一下載）。
+ */
+function drawElectronicBalanceCanvas(dateLabel, machines) {
+  const scale = 2;
+  const font = 'system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+  const colorBg = '#141926';
+  const colorBorder = '#263049';
+  const colorText = '#E8ECF5';
+  const colorMuted = '#8B96AD';
+  const colorNeg = '#F87171';
+  const colorPos = '#34D399';
+  const colorLabelBg = '#3A2230';
+
+  const rows = machines.map((m) => ({ name: m.name, net: Number(m.today && m.today.chipNet) || 0 }));
+  const total = rows.reduce((a, r) => a + r.net, 0);
+  const padX = 16;
+  const rowH = 30;
+  const titleH = 36;
+  const dividerH = 5;
+  const widths = [210, 130];
+  const colX = [padX, padX + widths[0]];
+  const tableRight = padX + widths[0] + widths[1];
+  const width = padX * 2 + widths[0] + widths[1];
+  const height = 12 + titleH + rows.length * rowH + dividerH + rowH + 12;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+  ctx.fillStyle = colorBg;
+  ctx.fillRect(0, 0, width, height);
+  ctx.textBaseline = 'middle';
+
+  let y = 12;
+  ctx.font = 'bold 16px ' + font;
+  ctx.fillStyle = colorText;
+  ctx.textAlign = 'left';
+  ctx.fillText('電子今日結餘　' + dateLabel, padX, y + titleH / 2);
+  y += titleH;
+
+  const signed = (n) => (n > 0 ? '+' : '') + money(n);
+  const drawRow = (label, net, o) => {
+    o = o || {};
+    if (o.labelBg) {
+      ctx.fillStyle = colorLabelBg;
+      ctx.fillRect(colX[0], y, widths[0], rowH);
+    }
+    ctx.font = (o.bold ? 'bold ' : '') + '13px ' + font;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = o.bold ? colorText : colorMuted;
+    ctx.fillText(label, colX[0] + 10, y + rowH / 2);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = net < 0 ? colorNeg : (net > 0 ? colorPos : colorText);
+    ctx.fillText(signed(net), colX[1] + widths[1] / 2, y + rowH / 2);
+    ctx.strokeStyle = colorBorder;
+    ctx.beginPath();
+    ctx.moveTo(padX, y + rowH - 0.5);
+    ctx.lineTo(tableRight, y + rowH - 0.5);
+    ctx.stroke();
+    y += rowH;
+  };
+
+  rows.forEach((r) => drawRow(r.name, r.net));
+  ctx.fillStyle = colorText;
+  ctx.fillRect(padX, y + 1, tableRight - padX, dividerH - 2);
+  y += dividerH;
+  drawRow('今日盈虧', total, { bold: true, labelBg: true });
+  return canvas;
+}
+
+async function exportElectronicBalanceImage(e, machines) {
+  const button = e && e.currentTarget; // await 之後 currentTarget 就變 null，先存起來
+  const dateLabel = (state.home && state.home.today) || todayInputValue();
+  run(async () => {
+    const blob = await _canvasToPngBlob(drawElectronicBalanceCanvas(dateLabel, machines));
+    const filename = '電子今日結餘_' + dateLabel + '.png';
+    const file = (typeof File !== 'undefined') ? new File([blob], filename, { type: 'image/png' }) : { blob: blob, filename: filename };
+    const files = [file];
+    if (typeof File !== 'undefined' && navigator.canShare && navigator.canShare({ files })) {
+      try {
+        await navigator.share({ files });
+      } catch (err) {
+        if (!(err && err.name === 'AbortError')) offerShareScreenshots(files, dateLabel);
+      }
+      return;
+    }
+    await downloadScreenshotFiles(files);
+  }, { button: button, busyText: '產生中…' });
 }
 
 /** 首頁分頁籤：骰台（預設）／電子／加總。放在「今日營業開始／結單」下面。 */
